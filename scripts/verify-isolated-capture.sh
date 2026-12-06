@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runtime evidence for the isolated capture boundary.
-# This harness is not the supported user command. It proves the container
-# network, then captures one synthetic fixture. It does not contact a customer site.
+# Runtime evidence for the isolated capture boundary (local only).
+# Not part of the published npm package. Writes under $TMPDIR; do not commit output.
+# Proves container networking, then captures one synthetic fixture.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

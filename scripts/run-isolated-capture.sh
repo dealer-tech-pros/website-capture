@@ -5,8 +5,8 @@
 # network. The proxy is the only process that can route outward, and it connects
 # only to public addresses on ports 80 and 443.
 #
-# Full browser capture is not supported on the OrbStack 29.8.2 configuration
-# used for development. Docker's default seccomp profile blocks the user
+# Full browser capture may fail on some container runtimes. Docker's default
+# seccomp profile can block the user
 # namespace Chromium's sandbox needs, and this runner will not turn the sandbox
 # off. A browser capture fails closed until that sandbox can start.
 set -euo pipefail

@@ -8,4 +8,8 @@ coverage/
 !.env.example
 /test-output/
 /tmp/
+wc-isolated-verify-*/
+**/host-sink.log
+**/evidence.txt
+.review-extract.md
 *.tsbuildinfo

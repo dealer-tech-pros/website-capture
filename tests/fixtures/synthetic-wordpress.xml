@@ -49,8 +49,8 @@
       <wp:post_name>secret</wp:post_name>
       <wp:post_type>page</wp:post_type>
       <wp:status>publish</wp:status>
-      <wp:post_password>hunter2</wp:post_password>
-      <content:encoded><![CDATA[<p>Hidden page hunter2</p>]]></content:encoded>
+      <wp:post_password>fixture-post-password</wp:post_password>
+      <content:encoded><![CDATA[<p>Hidden fixture page body</p>]]></content:encoded>
     </item>
     <item>
       <title>Blog Post</title>

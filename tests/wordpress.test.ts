@@ -15,7 +15,7 @@ describe("WordPress export", () => {
     expect(pages.map((p) => p.slug).sort()).toEqual(["about", "demo-landing"]);
     expect(pages.find((p) => p.slug === "demo-landing")?.reviewCandidate).toBe(true);
     const serialized = JSON.stringify(pages);
-    expect(serialized).not.toContain("hunter2");
+    expect(serialized).not.toContain("fixture-post-password");
     expect(serialized).not.toContain("author-secret@example.test");
     expect(pages.find((p) => p.slug === "about")?.content).toContain("[gallery ids=\"9\"]");
     expect(pages.find((p) => p.slug === "about")?.content).toContain("<!DOCTYPE html>");
