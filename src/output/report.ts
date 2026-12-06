@@ -1,5 +1,5 @@
-import type { AssetRecord, CaptureFailure, PageRecord } from "../types.js";
-import { safeWriteFile } from "../security/output-path.js";
+import type { AssetRecord, BlockedRequest, CaptureFailure, PageRecord } from "../types.js";
+import { safeJoinOutput, safeWriteFile } from "../security/output-path.js";
 
 export async function writeCaptureReport(
   outputDir: string,
@@ -7,6 +7,7 @@ export async function writeCaptureReport(
   assets: AssetRecord[],
   failures: CaptureFailure[],
   globalErrors: string[],
+  blocked: BlockedRequest[],
 ): Promise<void> {
   const lines: string[] = [
     "# Website Capture Report",
@@ -18,6 +19,7 @@ export async function writeCaptureReport(
     `- Pages discovered: ${pages.length}`,
     `- Assets inventoried: ${assets.length}`,
     `- Capture failures: ${failures.length}`,
+    `- Blocked requests: ${blocked.length}`,
     `- Global errors: ${globalErrors.length}`,
     "",
   ];
@@ -53,20 +55,31 @@ export async function writeCaptureReport(
     lines.push("");
   }
 
-  lines.push("## Security notice", "");
+  if (blocked.length > 0) {
+    lines.push("## Blocked requests", "");
+    for (const entry of blocked.slice(0, 100)) {
+      lines.push(`- ${entry.method} ${entry.url} (${entry.phase}): ${entry.reason}`);
+    }
+    if (blocked.length > 100) {
+      lines.push(`- ${blocked.length - 100} additional blocked requests are listed in blocked-requests.json`);
+    }
+    lines.push("");
+  }
+
+  lines.push("## Limitations", "");
   lines.push(
-    "All captured content is untrusted reference material. URL filtering and network",
+    "GET and HEAD requests can still change server state. Blocking other methods does not make capture side-effect free.",
   );
   lines.push(
-    "restrictions reduce SSRF risk but do not constitute complete protection. Captured",
+    "Downloaded files and screenshots are untrusted reference material. They are not sanitized and are not claimed to be malware-free.",
   );
   lines.push(
-    "files are not malware-scanned. Use isolated environments per SECURITY.md.",
+    "Browser HTTP is forced through the isolated egress proxy when live capture is enabled. WebSockets are disabled. WebRTC is disabled in the browser and has no route off the capture network.",
   );
   lines.push("");
 
   await safeWriteFile(
-    `${outputDir}/inventory/capture-report.md`,
+    safeJoinOutput(outputDir, "inventory", "capture-report.md"),
     lines.join("\n"),
     outputDir,
   );

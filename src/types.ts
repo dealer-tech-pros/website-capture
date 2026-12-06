@@ -72,6 +72,13 @@ export interface AssetRecord {
   errors: string[];
 }
 
+export interface BlockedRequest {
+  url: string;
+  method: string;
+  reason: string;
+  phase: "discovery" | "browser";
+}
+
 export interface CaptureFailure {
   pageId: string;
   url: string;
@@ -120,4 +127,8 @@ export interface CaptureOptions {
   maxAssetBytes: number;
   maxConcurrent: number;
   repoRoot: string;
+  egressProxy?: string | null;
+  allowAssetOrigins?: string[];
+  maxRequests?: number;
+  offlineXml?: boolean;
 }

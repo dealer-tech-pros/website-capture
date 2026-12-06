@@ -1,0 +1,10 @@
+export const MAX_SITEMAP_DEPTH = 3;
+export const MAX_SITEMAP_FETCHES = 16;
+export const MAX_SITEMAP_URLS = 500;
+export const MAX_REDIRECTS = 5;
+export const MAX_XML_BYTES = 8 * 1024 * 1024;
+export const MAX_IMAGE_EDGE = 8192;
+export const MAX_IMAGE_PIXELS = 8_000_000;
+export const DEFAULT_MAX_REQUESTS = 300;
+export const BROWSER_REQUESTS_PER_PAGE = 150;
+export const PROXY_MAX_BODY_BYTES = 32 * 1024 * 1024;

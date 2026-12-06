@@ -2,9 +2,15 @@
 <rss version="2.0"
   xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
   xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
   xmlns:wp="http://wordpress.org/export/1.2/">
   <channel>
     <title>Synthetic Export</title>
+    <wp:author>
+      <wp:author_id>1</wp:author_id>
+      <wp:author_login>secretuser</wp:author_login>
+      <wp:author_email>author-secret@example.test</wp:author_email>
+    </wp:author>
     <item>
       <title>About Us</title>
       <link>https://example.test/about/</link>
@@ -13,7 +19,7 @@
       <wp:post_type>page</wp:post_type>
       <wp:status>publish</wp:status>
       <wp:post_parent>0</wp:post_parent>
-      <content:encoded><![CDATA[<p>Welcome to example.test about page.</p>]]></content:encoded>
+      <content:encoded><![CDATA[<!DOCTYPE html><p>Welcome to example.test about page.</p>[gallery ids="9"]]]></content:encoded>
     </item>
     <item>
       <title>Demo Landing</title>
@@ -34,6 +40,17 @@
       <wp:status>private</wp:status>
       <wp:post_parent>0</wp:post_parent>
       <content:encoded><![CDATA[<p>Should not import.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Password Page</title>
+      <link>https://example.test/secret/</link>
+      <dc:creator>author-secret@example.test</dc:creator>
+      <wp:post_id>14</wp:post_id>
+      <wp:post_name>secret</wp:post_name>
+      <wp:post_type>page</wp:post_type>
+      <wp:status>publish</wp:status>
+      <wp:post_password>hunter2</wp:post_password>
+      <content:encoded><![CDATA[<p>Hidden page hunter2</p>]]></content:encoded>
     </item>
     <item>
       <title>Blog Post</title>

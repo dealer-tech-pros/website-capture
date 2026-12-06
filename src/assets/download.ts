@@ -1,37 +1,11 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
-import { imageSize } from "image-size";
-import { safeFetch } from "../http/safe-fetch.js";
-import {
-  assertNotSymlinkTarget,
-  safeJoinOutput,
-  safeWriteFile,
-  sanitizeRemoteFilename,
-} from "../security/output-path.js";
+import { safeFetch, type SafeFetchOptions } from "../http/safe-fetch.js";
+import { safeJoinOutput, safeWriteFile, sanitizeRemoteFilename } from "../security/output-path.js";
+import { isApprovedAssetUrl } from "../security/url-policy.js";
 import type { AssetRecord } from "../types.js";
 import { urlId } from "../url/normalize.js";
-
-const RASTER_TYPES = new Map<string, string>([
-  ["image/jpeg", ".jpg"],
-  ["image/png", ".png"],
-  ["image/webp", ".webp"],
-  ["image/gif", ".gif"],
-]);
-
-function extensionForContentType(ct: string | null): string | null {
-  if (!ct) return null;
-  const primary = ct.split(";")[0]?.trim().toLowerCase();
-  return RASTER_TYPES.get(primary ?? "") ?? null;
-}
-
-function extensionFromUrl(url: URL): string | null {
-  const ext = path.extname(url.pathname).toLowerCase();
-  if ([".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext)) {
-    return ext === ".jpeg" ? ".jpg" : ext;
-  }
-  return null;
-}
+import { extensionForRaster, validateRasterBytes } from "./raster.js";
 
 export function classifyAssetUrl(assetUrl: string): "raster" | "svg" | "font" | "other" {
   try {
@@ -51,8 +25,8 @@ export async function downloadRasterAsset(
   outputRoot: string,
   approvedOrigin: URL,
   pageUrl: string,
-  timeoutMs: number,
-  maxBytes: number,
+  fetchOptions: Omit<SafeFetchOptions, "approvedOrigin" | "context">,
+  allowAssetOrigins: readonly string[],
 ): Promise<AssetRecord> {
   const id = urlId(assetUrl);
   const record: AssetRecord = {
@@ -75,66 +49,46 @@ export async function downloadRasterAsset(
     return record;
   }
 
+  let parsed: URL;
   try {
-    const parsed = new URL(assetUrl);
-    if (parsed.origin !== approvedOrigin.origin) {
-      record.errors.push("Third-party asset URL not downloaded");
-      return record;
-    }
+    parsed = new URL(assetUrl);
+  } catch {
+    record.errors.push("Invalid asset URL");
+    return record;
+  }
+  if (!isApprovedAssetUrl(parsed, approvedOrigin, allowAssetOrigins)) {
+    record.errors.push("Third-party asset URL not downloaded");
+    return record;
+  }
 
+  try {
     const result = await safeFetch(assetUrl, {
-      timeoutMs,
-      maxBytes,
+      ...fetchOptions,
       approvedOrigin,
       context: "asset-download",
     });
-
     if (result.status >= 400) {
       record.errors.push(`HTTP ${result.status}`);
       return record;
     }
 
-    const ct = result.headers.get("content-type");
-    const ext = extensionForContentType(ct) ?? extensionFromUrl(parsed);
-    if (!ext) {
-      record.errors.push(`Unsupported or unknown raster content-type: ${ct ?? "unknown"}`);
-      return record;
-    }
-
+    const image = validateRasterBytes(result.body);
     const baseName = sanitizeRemoteFilename(parsed).replace(/\.[^.]+$/, "");
-    const filename = `${baseName}-${id.slice(0, 12)}${ext}`;
+    const filename = `${baseName}-${id.slice(0, 12)}${extensionForRaster(image.type)}`;
     const dest = safeJoinOutput(outputRoot, "untrusted-assets", filename);
-    await assertNotSymlinkTarget(dest);
-
     await safeWriteFile(dest, result.body, outputRoot);
-    const stat = await fs.stat(dest);
-    if (stat.size > maxBytes) {
-      await fs.unlink(dest);
-      record.errors.push("Asset exceeded size limit after write");
-      return record;
-    }
-
-    const hash = crypto.createHash("sha256").update(result.body).digest("hex");
-    let width: number | null = null;
-    let height: number | null = null;
-    try {
-      const dims = imageSize(result.body);
-      width = dims.width ?? null;
-      height = dims.height ?? null;
-    } catch {
-      record.errors.push("Could not read image dimensions");
-    }
 
     record.localFilename = path.join("untrusted-assets", filename);
-    record.detectedType = ct?.split(";")[0] ?? null;
-    record.fileSize = stat.size;
-    record.width = width;
-    record.height = height;
-    record.sha256 = hash;
+    record.detectedType = image.type === "jpeg" ? "image/jpeg" : `image/${image.type}`;
+    record.fileSize = result.body.length;
+    record.width = image.width;
+    record.height = image.height;
+    record.sha256 = crypto.createHash("sha256").update(result.body).digest("hex");
     record.downloaded = true;
     return record;
   } catch (err: unknown) {
     record.errors.push(err instanceof Error ? err.message : String(err));
+    record.downloaded = false;
     return record;
   }
 }

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { XMLParser } from "fast-xml-parser";
+import { MAX_XML_BYTES } from "../limits.js";
 import type { WordPressPage } from "../types.js";
 import { xmlText } from "./xml-text.js";
 
@@ -14,21 +15,58 @@ const REVIEW_PATTERNS: { reason: string; re: RegExp }[] = [
   { reason: "content-lorem-ipsum", re: /lorem ipsum/i },
 ];
 
+const SENSITIVE_KEYS = new Set([
+  "wp:post_password",
+  "wp:author",
+  "wp:author_email",
+  "wp:author_login",
+  "dc:creator",
+]);
+
 function reviewFlags(title: string, slug: string, content: string): { candidate: boolean; reasons: string[] } {
   const reasons: string[] = [];
   for (const { reason, re } of REVIEW_PATTERNS) {
-    if (re.test(title) || re.test(slug) || re.test(content)) {
-      reasons.push(reason);
-    }
+    if (re.test(title) || re.test(slug) || re.test(content)) reasons.push(reason);
   }
   return { candidate: reasons.length > 0, reasons };
 }
 
-export async function parseWordPressExport(filePath: string): Promise<WordPressPage[]> {
-  const xml = await fs.readFile(filePath, "utf8");
+function xmlOutsideCdata(xml: string): string {
+  return xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+}
 
-  if (/<!DOCTYPE[^>]*\[/i.test(xml) || /<!ENTITY/i.test(xml)) {
-    throw new Error("Rejected unsafe WordPress export XML (external entities or DTD subsets)");
+function mediaRefsFromContent(content: string): { id: string; url: string }[] {
+  const refs: { id: string; url: string }[] = [];
+  for (const match of content.matchAll(/wp-image-(\d+)/g)) {
+    refs.push({ id: match[1] ?? "", url: "" });
+  }
+  const attr = /(?:src|data-src|data-lazy-src|data-original)\s*=\s*["']([^"']+)["']/gi;
+  for (const match of content.matchAll(attr)) {
+    if (match[1]) refs.push({ id: "", url: match[1] });
+  }
+  const srcset = /(?:srcset|data-srcset)\s*=\s*["']([^"']+)["']/gi;
+  for (const match of content.matchAll(srcset)) {
+    const value = match[1] ?? "";
+    for (const part of value.split(",")) {
+      const url = part.trim().split(/\s+/)[0];
+      if (url) refs.push({ id: "", url });
+    }
+  }
+  return refs;
+}
+
+export async function parseWordPressExport(filePath: string): Promise<WordPressPage[]> {
+  const stat = await fs.stat(filePath);
+  if (stat.size > MAX_XML_BYTES) {
+    throw new Error(`WordPress export exceeds size limit (${MAX_XML_BYTES} bytes)`);
+  }
+  const xml = await fs.readFile(filePath, "utf8");
+  if (Buffer.byteLength(xml) > MAX_XML_BYTES) {
+    throw new Error(`WordPress export exceeds size limit (${MAX_XML_BYTES} bytes)`);
+  }
+  const prolog = xmlOutsideCdata(xml);
+  if (/<!DOCTYPE/i.test(prolog) || /<!ENTITY/i.test(prolog) || /<!ATTLIST/i.test(prolog)) {
+    throw new Error("Rejected unsafe WordPress export XML (DTD or entity declaration)");
   }
 
   const parser = new XMLParser({
@@ -36,71 +74,44 @@ export async function parseWordPressExport(filePath: string): Promise<WordPressP
     attributeNamePrefix: "@_",
     processEntities: false,
     htmlEntities: false,
-    isArray: (name) =>
-      ["item", "wp:postmeta", "category", "wp:comment"].includes(name),
+    maxNestedTags: 64,
+    isArray: (name) => ["item", "wp:postmeta", "category", "wp:comment"].includes(name),
   });
 
   const doc = parser.parse(xml) as {
-    rss?: {
-      channel?: {
-        item?: unknown;
-      };
-    };
+    rss?: { channel?: { item?: unknown } };
   };
-
   const items = doc.rss?.channel?.item;
-  if (!items) {
-    return [];
-  }
+  if (!items) return [];
   const itemList = Array.isArray(items) ? items : [items];
-
   const pages: WordPressPage[] = [];
 
   for (const item of itemList) {
     const row = item as Record<string, unknown>;
-    const postType = xmlText(row["wp:post_type"]);
-    if (postType !== "page") {
-      continue;
+    for (const key of SENSITIVE_KEYS) {
+      if (key === "wp:post_password") continue;
+      delete row[key];
     }
-
+    if (xmlText(row["wp:post_type"]) !== "page") continue;
     const status = xmlText(row["wp:status"]);
-    if (PRIVATE_STATUSES.has(status)) {
-      continue;
-    }
-    if (status !== "publish") {
-      continue;
-    }
+    if (status !== "publish" || PRIVATE_STATUSES.has(status)) continue;
+    if (xmlText(row["wp:post_password"]).trim() !== "") continue;
 
     const title = xmlText(row.title).trim();
-    const wpId = xmlText(row["wp:post_id"]);
     const slug = xmlText(row["wp:post_name"]);
-    const parentRaw = xmlText(row["wp:post_parent"]);
-    const parentId = parentRaw && parentRaw !== "0" ? parentRaw : null;
-    const link = xmlText(row.link);
     const encoded = row["content:encoded"];
     const content = typeof encoded === "string" ? encoded : "";
-
-    const mediaRefs: { id: string; url: string }[] = [];
-    const attachmentMatches = content.matchAll(/wp-image-(\d+)/g);
-    for (const m of attachmentMatches) {
-      mediaRefs.push({ id: m[1] ?? "", url: "" });
-    }
-    const urlMatches = content.matchAll(/https?:\/\/[^\s"'<>]+\.(?:jpe?g|png|gif|webp)/gi);
-    for (const m of urlMatches) {
-      mediaRefs.push({ id: "", url: m[0] ?? "" });
-    }
-
     const review = reviewFlags(title, slug, content);
-
+    const parentRaw = xmlText(row["wp:post_parent"]);
     pages.push({
-      wpId,
+      wpId: xmlText(row["wp:post_id"]),
       title,
       slug,
-      permalink: link,
-      parentId,
+      permalink: xmlText(row.link),
+      parentId: parentRaw && parentRaw !== "0" ? parentRaw : null,
       status,
       content,
-      mediaRefs,
+      mediaRefs: mediaRefsFromContent(content),
       reviewCandidate: review.candidate,
       reviewReasons: review.reasons,
     });

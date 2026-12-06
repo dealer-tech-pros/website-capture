@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startFixtureServer } from "./helpers/fixture-server.js";
 import { runCapture } from "../src/run-capture.js";
+import { fixtureRuntime } from "./helpers/fixture-runtime.js";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,14 +14,12 @@ describe("inventory integration (fixture server)", () => {
   let outputDir: string;
 
   beforeAll(async () => {
-    process.env.WEBSITE_CAPTURE_FIXTURE_MODE = "1";
     server = await startFixtureServer();
     outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "website-capture-test-"));
   });
 
   afterAll(async () => {
     await server.close();
-    delete process.env.WEBSITE_CAPTURE_FIXTURE_MODE;
   });
 
   it("discovers pages, assets, and writes inventory", async () => {
@@ -39,7 +38,7 @@ describe("inventory integration (fixture server)", () => {
       maxAssetBytes: 2 * 1024 * 1024,
       maxConcurrent: 1,
       repoRoot: REPO_ROOT,
-    });
+    }, fixtureRuntime());
 
     const pages = JSON.parse(
       await fs.readFile(path.join(outputDir, "inventory", "pages.json"), "utf8"),
@@ -59,6 +58,8 @@ describe("inventory integration (fixture server)", () => {
 
     const svg = assets.find((a) => a.originalUrl.includes("icon.svg"));
     expect(svg?.downloaded).toBe(false);
+    expect(assets.some((a) => a.originalUrl.includes("lazy.png"))).toBe(true);
+    expect(assets.some((a) => a.originalUrl.includes("hero-2x.png"))).toBe(true);
 
     await expect(
       fs.stat(path.join(outputDir, "inventory", "capture-report.md")),

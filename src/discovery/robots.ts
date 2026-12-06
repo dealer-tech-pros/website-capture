@@ -1,26 +1,32 @@
 import robotsParser from "robots-parser";
-import { safeFetch } from "../http/safe-fetch.js";
+import { safeFetch, type SafeFetchOptions } from "../http/safe-fetch.js";
+
+export interface RobotsResult {
+  parser: ReturnType<typeof robotsParser> | null;
+  sitemaps: string[];
+}
 
 export async function loadRobots(
   origin: URL,
-  timeoutMs: number,
-  maxBytes: number,
-): Promise<ReturnType<typeof robotsParser> | null> {
+  fetchOptions: Omit<SafeFetchOptions, "approvedOrigin" | "context">,
+): Promise<RobotsResult> {
   const robotsUrl = new URL("/robots.txt", origin).href;
   try {
     const result = await safeFetch(robotsUrl, {
-      timeoutMs,
-      maxBytes,
+      ...fetchOptions,
       approvedOrigin: origin,
       context: "robots.txt",
     });
     if (result.status >= 400) {
-      return null;
+      return { parser: null, sitemaps: [] };
     }
     const text = result.body.toString("utf8");
-    return robotsParser(robotsUrl, text);
-  } catch {
-    return null;
+    const parser = robotsParser(robotsUrl, text);
+    return { parser, sitemaps: parser.getSitemaps() };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes("Request budget exhausted")) throw err;
+    return { parser: null, sitemaps: [] };
   }
 }
 
@@ -28,8 +34,6 @@ export function isAllowedByRobots(
   robots: ReturnType<typeof robotsParser> | null,
   url: string,
 ): boolean {
-  if (!robots) {
-    return true;
-  }
+  if (!robots) return true;
   return robots.isAllowed(url, "website-capture") ?? true;
 }

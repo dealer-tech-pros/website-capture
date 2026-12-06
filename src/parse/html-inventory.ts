@@ -26,9 +26,33 @@ export function extractLinks(html: string, pageUrl: string, origin: URL): LinkIn
     if (href) hyperlinkUrls.add(normalizeUrlForCrawl(href, new URL(pageUrl)));
   });
 
-  $("img[src]").each((_, el) => {
-    const src = $(el).attr("src");
-    if (src) assetUrls.add(normalizeUrlForCrawl(src, new URL(pageUrl)));
+  const addAsset = (raw: string | undefined): void => {
+    if (!raw) return;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("data:")) return;
+    assetUrls.add(normalizeUrlForCrawl(trimmed, new URL(pageUrl)));
+  };
+  const addSrcset = (raw: string | undefined): void => {
+    if (!raw) return;
+    for (const part of raw.split(",")) {
+      addAsset(part.trim().split(/\s+/)[0]);
+    }
+  };
+  $("img, source").each((_, el) => {
+    const node = $(el);
+    for (const attr of ["src", "data-src", "data-lazy-src", "data-original", "data-lazy"]) {
+      addAsset(node.attr(attr));
+    }
+    addSrcset(node.attr("srcset"));
+    addSrcset(node.attr("data-srcset"));
+    try {
+      const src = node.attr("src") ?? node.attr("data-src");
+      if (!src) return;
+      const u = new URL(src, pageUrl);
+      if (u.origin !== origin.origin) externalServiceRefs.add(u.origin);
+    } catch {
+      // ignore malformed references
+    }
   });
 
   $("[style]").each((_, el) => {

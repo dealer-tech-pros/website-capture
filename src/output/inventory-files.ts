@@ -1,6 +1,5 @@
-import fs from "node:fs/promises";
-import { safeJoinOutput, safeWriteFile } from "../security/output-path.js";
-import type { AssetRecord, PageRecord, SeoRecord } from "../types.js";
+import { safeJoinOutput, safeMkdir, safeWriteFile } from "../security/output-path.js";
+import type { AssetRecord, BlockedRequest, PageRecord, SeoRecord } from "../types.js";
 
 export async function ensureOutputLayout(outputDir: string): Promise<void> {
   const dirs = [
@@ -12,7 +11,7 @@ export async function ensureOutputLayout(outputDir: string): Promise<void> {
     "inventory",
   ];
   for (const d of dirs) {
-    await fs.mkdir(safeJoinOutput(outputDir, d), { recursive: true });
+    await safeMkdir(safeJoinOutput(outputDir, d), outputDir);
   }
 }
 
@@ -22,6 +21,7 @@ export async function writeInventoryJson(
   assets: AssetRecord[],
   redirects: unknown[],
   seo: SeoRecord[],
+  blocked: BlockedRequest[],
 ): Promise<void> {
   await safeWriteFile(
     safeJoinOutput(outputDir, "inventory", "pages.json"),
@@ -41,6 +41,11 @@ export async function writeInventoryJson(
   await safeWriteFile(
     safeJoinOutput(outputDir, "inventory", "seo.json"),
     JSON.stringify(seo, null, 2),
+    outputDir,
+  );
+  await safeWriteFile(
+    safeJoinOutput(outputDir, "inventory", "blocked-requests.json"),
+    JSON.stringify(blocked, null, 2),
     outputDir,
   );
 }

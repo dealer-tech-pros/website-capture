@@ -6,12 +6,15 @@ const FIXTURE_ROOT = path.join(import.meta.dirname, "..", "fixtures", "mini-site
 
 export interface FixtureServer {
   baseUrl: string;
+  requests: () => string[];
   close: () => Promise<void>;
 }
 
 export async function startFixtureServer(): Promise<FixtureServer> {
+  const seen: string[] = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    seen.push(url.pathname);
 
     if (url.pathname === "/redirect") {
       res.writeHead(302, { Location: "/" });
@@ -65,6 +68,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
 
   return {
     baseUrl: `http://127.0.0.1:${addr.port}/`,
+    requests: () => [...seen],
     close: () =>
       new Promise((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

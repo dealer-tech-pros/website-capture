@@ -1,10 +1,16 @@
-import { validateRedirectUrl, validateTargetUrl } from "../security/url-policy.js";
+import { MAX_REDIRECTS } from "../limits.js";
+import { requestThroughProxy } from "./proxy-client.js";
+import { headerValue, performPinnedRequest } from "./pinned-request.js";
+import type { RequestBudget } from "./request-budget.js";
+import type { Runtime } from "../security/dns.js";
+import { assertEgressProxy } from "../security/isolation.js";
+import { pinDestination, validateRedirectUrl, validateTargetUrl } from "../security/url-policy.js";
 import type { RedirectHop } from "../types.js";
 
 export interface SafeFetchResult {
   finalUrl: string;
   status: number;
-  headers: Headers;
+  headers: { get(name: string): string | null };
   body: Buffer;
   redirectChain: RedirectHop[];
 }
@@ -14,85 +20,96 @@ export interface SafeFetchOptions {
   maxBytes: number;
   approvedOrigin: URL;
   context: string;
+  runtime: Runtime;
+  budget: RequestBudget;
+  egressProxy: string | null;
 }
 
-export async function safeFetch(
-  urlString: string,
-  options: SafeFetchOptions,
-): Promise<SafeFetchResult> {
-  await validateTargetUrl(urlString, options.context);
+class HeaderMap {
+  constructor(private readonly headers: Record<string, string | string[] | undefined>) {}
 
-  let current = new URL(urlString);
+  get(name: string): string | null {
+    return headerValue(this.headers, name);
+  }
+}
+
+export class SafeFetchError extends Error {
+  constructor(
+    message: string,
+    readonly redirectChain: RedirectHop[],
+  ) {
+    super(message);
+    this.name = "SafeFetchError";
+  }
+}
+
+/**
+ * GET with manual redirects. Each hop is checked again, and a direct connection
+ * uses only the address returned by that hop's lookup. The deadline covers the body.
+ * GET is not a guarantee against server-side changes.
+ */
+export async function safeFetch(urlString: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+  let current = await validateTargetUrl(urlString, options.context, options.runtime);
   const redirectChain: RedirectHop[] = [];
-  const maxRedirects = 10;
+  const proxy = options.runtime.directConnect || !options.egressProxy ? null : assertEgressProxy(options.egressProxy);
+  if (!options.runtime.directConnect && !proxy) {
+    throw new SafeFetchError(
+      "Live capture requires the isolated egress proxy. Direct connections are not used.",
+      redirectChain,
+    );
+  }
 
-  for (let i = 0; i <= maxRedirects; i++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-
-    let response: Response;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await options.budget.acquire(options.context);
     try {
-      response = await fetch(current.href, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "website-capture/0.1.0 (+https://github.com/dealer-tech-pros/website-capture)",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        },
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+      const response = options.runtime.directConnect
+        ? await performPinnedRequest({
+            url: current,
+            method: "GET",
+            pinned: await pinDestination(current, options.context, options.runtime),
+            timeoutMs: options.timeoutMs,
+            maxBytes: options.maxBytes,
+          })
+        : await requestThroughProxy({
+            target: current,
+            proxy: proxy as URL,
+            method: "GET",
+            timeoutMs: options.timeoutMs,
+            maxBytes: options.maxBytes,
+          });
 
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) {
-        throw new Error(`Redirect without Location header: ${current.href}`);
+      if (response.status >= 300 && response.status < 400) {
+        const location = headerValue(response.headers, "location");
+        if (!location) {
+          throw new SafeFetchError(`Redirect without Location header: ${current.href}`, redirectChain);
+        }
+        redirectChain.push({ url: current.href, status: response.status });
+        if (hop === MAX_REDIRECTS) {
+          throw new SafeFetchError("Too many redirects", redirectChain);
+        }
+        current = await validateRedirectUrl(
+          current,
+          location,
+          options.approvedOrigin,
+          options.context,
+          options.runtime,
+        );
+        continue;
       }
-      redirectChain.push({ url: current.href, status: response.status });
-      current = await validateRedirectUrl(
-        current,
-        location,
-        options.approvedOrigin,
-        options.context,
-      );
-      continue;
-    }
 
-    const reader = response.body?.getReader();
-    if (!reader) {
       return {
         finalUrl: current.href,
         status: response.status,
-        headers: response.headers,
-        body: Buffer.alloc(0),
+        headers: new HeaderMap(response.headers),
+        body: response.body,
         redirectChain,
       };
+    } catch (err: unknown) {
+      if (err instanceof SafeFetchError) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      throw new SafeFetchError(message, redirectChain);
     }
-
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      const value = chunk.value as Uint8Array;
-      if (value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > options.maxBytes) {
-        throw new Error(`Response size limit exceeded (${options.maxBytes} bytes)`);
-      }
-      chunks.push(value);
-    }
-
-    return {
-      finalUrl: current.href,
-      status: response.status,
-      headers: response.headers,
-      body: Buffer.concat(chunks),
-      redirectChain,
-    };
   }
 
-  throw new Error("Too many redirects");
+  throw new SafeFetchError("Too many redirects", redirectChain);
 }
