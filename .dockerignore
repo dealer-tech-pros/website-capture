@@ -1,0 +1,9 @@
+.git
+node_modules
+dist
+tests
+coverage
+.env
+.env.*
+*.md
+.review-extract.md

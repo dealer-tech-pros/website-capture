@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE foo [
+  <!ENTITY xxe "secret">
+]>
+<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <item>
+      <title>&xxe;</title>
+      <wp:post_type>page</wp:post_type>
+      <wp:status>publish</wp:status>
+    </item>
+  </channel>
+</rss>

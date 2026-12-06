@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE foo SYSTEM "http://127.0.0.1:9/external.dtd">
+<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <item>
+      <title>External</title>
+      <link>https://example.test/external/</link>
+      <wp:post_type>page</wp:post_type>
+      <wp:status>publish</wp:status>
+      <wp:post_name>external</wp:post_name>
+    </item>
+  </channel>
+</rss>
