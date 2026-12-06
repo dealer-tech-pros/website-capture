@@ -1,84 +1,104 @@
 # Website Capture
 
-Lightweight open-source CLI to capture **authorized** public websites as reference material for clean reconstruction and migration to modern static frameworks (for example [Astro](https://astro.build/)).
+A Node.js CLI for collecting **authorized** public websites as structured reference material—page inventories, SEO metadata, raster assets, and optional screenshots—when rebuilding or migrating to a static stack (for example [Astro](https://astro.build/)).
 
-Published by **[Dealer Tech Pros](https://github.com/dealer-tech-pros)** · MIT License
+**Maintainer:** [Dealer Tech Pros](https://github.com/dealer-tech-pros) (software engineering)  
+**License:** [MIT](./LICENSE)
 
-> This tool collects **untrusted** snapshots and inventories. It does **not** automatically convert sites, sanitize malware, or guarantee security. You are responsible for authorization, review, and safe handling of output.
+Capture output is **untrusted**. The tool does not convert sites to another framework, scan for malware, or sanitize HTML. You need permission to target a site, and you should review everything before reuse.
 
-## Modes
+## What you get
 
-| Mode | Network | Browser | How to run |
-|------|---------|---------|------------|
-| Offline WordPress XML inventory | None | None | Host CLI with `--offline-xml` |
-| Live inventory | Only through the isolated capture network | None | `scripts/run-isolated-capture.sh` |
-| Full browser capture | Same network, and only if the Chromium sandbox starts | Not on OrbStack 29.8.2 | Fails closed. The sandbox is not disabled. |
+- Crawl discovery with robots.txt respect, optional page allowlists, and request budgets
+- WordPress WXR import for offline inventory (no network)
+- JSON inventories (pages, assets, redirects, SEO, blocked requests) and a Markdown capture report
+- Optional full-page screenshots at desktop, tablet, and mobile widths
+- Defensive defaults for destination policy, redirects, sitemaps, filesystem output, and (when used) isolated live capture
 
-Live inventory is not safe just because it skips the browser. Both live modes are refused when the process has a direct IPv4 route. An environment variable cannot turn them on.
+## Operating modes
 
-## Installation
+| Mode | Network | Browser | Typical use |
+|------|---------|---------|-------------|
+| **Offline XML** | None | None | Inventory from a WordPress export on disk |
+| **Live inventory** | Through the isolated Docker runner | No | Discover pages and assets on a live site |
+| **Full capture** | Same as live inventory | Yes | Inventory plus screenshots and rendered HTML |
+
+Live modes **fail closed** on the host: if the machine has a normal IPv4 default route, the CLI refuses to run against a URL. Use `scripts/run-isolated-capture.sh` so the capture process runs on an internal Docker network and traffic leaves only through a separate egress proxy. That proxy enforces the same public-address policy as the rest of the tool.
+
+Inventory-only is not “safe by default” for arbitrary sites; it still performs live HTTP against your target. Treat it with the same authorization and isolation expectations as full capture.
+
+## Quick start
 
 ```bash
 git clone https://github.com/dealer-tech-pros/website-capture.git
 cd website-capture
 npm ci
-npx playwright install chromium
+npx playwright install chromium   # required for full capture and screenshot tests
 npm run build
 ```
 
-Requirements: **Node.js 20+** and, for live capture, Docker or OrbStack on the machine that builds the image. The supported image is `mcr.microsoft.com/playwright:v1.65.2-jammy`, which matches the pinned Playwright dependency.
+**Node.js 20+** is required. Live capture additionally needs Docker (or OrbStack) to build and run `website-capture:0.1.0` from the included `Dockerfile` (Playwright **1.65.2**, base image `mcr.microsoft.com/playwright:v1.65.2-jammy`).
 
-## CLI
+### Offline WordPress inventory
+
+No URL argument; no network access.
+
+```bash
+node dist/cli.js --offline-xml \
+  --wordpress-export ./export.xml \
+  --output /tmp/wxr-out
+```
+
+### Live inventory (isolated)
+
+The first argument to the helper is the output directory (do not pass `--output` again).
+
+```bash
+chmod +x scripts/run-isolated-capture.sh
+scripts/run-isolated-capture.sh /tmp/capture-out https://example.test/ \
+  --inventory-only --page-limit 25
+```
+
+The script builds the image, starts an egress proxy, and runs the CLI on an internal network without a default route.
+
+Full browser capture uses the same runner when your environment can launch Chromium with the sandbox enabled (`chromiumSandbox: true`). The CLI does not disable the sandbox. Some container runtimes block the namespaces Chromium needs; in that case browser capture will not start until the runtime is adjusted. See [SECURITY.md](./SECURITY.md) and **Known limitations** below.
+
+## CLI reference
 
 ```bash
 website-capture [url] --output <dir> [options]
 ```
 
-`--output` is required and must be outside every Git working tree, including this repository.
+`--output` is required and must lie **outside** any Git working tree (including this repository).
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--offline-xml` | Inventory a WordPress export with no network access | off |
-| `--inventory-only` | Live discovery without browser capture | off |
-| `--wordpress-export <path>` | WordPress WXR XML export | — |
-| `--allow-pages <urls>` | Comma-separated page allowlist, applied to the seed as well | — |
-| `--allow-asset-origin <origins>` | Extra asset origins. Public-address checks still apply | — |
-| `--egress-proxy <url>` | Proxy used by the isolated runner. An IP literal | — |
+| `--offline-xml` | WordPress export inventory only; no network | off |
+| `--inventory-only` | Live discovery without the browser | off |
+| `--wordpress-export <path>` | Path to WXR XML | — |
+| `--allow-pages <urls>` | Comma-separated allowlist (applies to the seed URL too) | — |
+| `--allow-asset-origin <origins>` | Extra asset origins; still subject to destination policy | — |
+| `--egress-proxy <url>` | HTTP proxy URL (IP literal); set by the isolated runner | — |
 | `--page-limit <n>` | Maximum pages | `50` |
 | `--max-depth <n>` | Crawl depth | `3` |
-| `--timeout <ms>` | Request and navigation timeout, including the response body | `30000` |
-| `--request-interval <ms>` | Delay between HTTP requests | `500` |
-| `--max-requests <n>` | Discovery and asset request budget | `300` |
-| `--viewport <preset>` | `desktop`, `tablet`, `mobile`, `all`, or a comma-separated list | `all` |
-| `--max-response-bytes <n>` | HTTP body limit | 5 MiB |
-| `--max-asset-bytes <n>` | Raster download limit | 10 MiB |
+| `--timeout <ms>` | Per-request / navigation timeout (includes body) | `30000` |
+| `--request-interval <ms>` | Minimum spacing between HTTP requests | `500` |
+| `--max-requests <n>` | Shared budget for robots, sitemaps, pages, assets | `300` |
+| `--viewport <preset>` | `desktop`, `tablet`, `mobile`, `all`, or comma-separated | `all` |
+| `--max-response-bytes <n>` | HTTP response body cap | 5 MiB |
+| `--max-asset-bytes <n>` | Raster download cap | 10 MiB |
 
-Viewports: desktop 1440×900, tablet 768×1024, mobile 390×844.
+**Viewports:** desktop 1440×900, tablet 768×1024, mobile 390×844.
 
-### Offline XML
+Install globally after build: `npm link`, or run `node dist/cli.js` as above.
 
-```bash
-website-capture --offline-xml \
-  --wordpress-export ./export.xml \
-  --output /tmp/wxr-out
-```
-
-### Live inventory and full capture
-
-```bash
-chmod +x scripts/run-isolated-capture.sh
-scripts/run-isolated-capture.sh /tmp/example-capture https://example.test/ --inventory-only --page-limit 25
-```
-
-The first argument is the output directory. Do not also pass `--output`. The runner builds `website-capture:0.1.0`, starts an egress proxy, and runs the CLI on an internal network with no default route.
-
-## Output
+## Output layout
 
 ```
 <output>/
   screenshots/{desktop,tablet,mobile}/
-  rendered-pages/          # *.html.txt, inert text
-  untrusted-assets/        # raster files that passed structural checks; still untrusted
+  rendered-pages/           # *.html.txt (text, not executed)
+  untrusted-assets/         # validated rasters only; still untrusted
   inventory/
     pages.json
     assets.json
@@ -88,29 +108,31 @@ The first argument is the output directory. Do not also pass `--output`. The run
     capture-report.md
 ```
 
-Raster downloads are limited to JPEG, PNG, WebP, and GIF whose bytes match a real image within the dimension limit. SVG, fonts, scripts, and HTML are not stored as assets. Nothing in `untrusted-assets/` is approved for reuse.
+Raster files are written only after magic-byte and dimension checks (JPEG, PNG, WebP, GIF). SVG, scripts, fonts, and HTML are not saved as downloadable assets.
 
 ## Security
 
-See [SECURITY.md](./SECURITY.md). In short:
+Policy details, threat assumptions, and isolated-run requirements are documented in [SECURITY.md](./SECURITY.md).
 
-- Destinations must be public unicast. Loopback, private, link-local, reserved, multicast, metadata, and non-public addresses embedded in transition ranges are rejected.
-- Each direct connection uses the address from the lookup that was just checked. Live capture sends traffic through the egress proxy instead of a second lookup.
-- Redirects are checked again. Same-host HTTP to HTTPS is allowed. HTTPS to HTTP, other origins, and embedded credentials are not.
-- Sitemap URLs must stay on the approved site, with a visited set and recursion limits.
-- The browser blocks service workers, WebSockets, non-GET/HEAD methods, admin and authentication paths, and unapproved origins. WebRTC is disabled in the launched browser. Downloads are disabled.
-- GET and HEAD can still change server state. This tool does not claim otherwise.
-- Output paths are canonicalized. Symlink leaves, symlink redirects, and Git working trees are rejected.
+Highlights:
+
+- Public unicast destinations only; private, loopback, link-local, reserved, and related ranges are rejected
+- DNS validation is tied to the connection path used for the request (pinned direct connect in tests; egress proxy in production live capture)
+- Redirects revalidated; same-host HTTP→HTTPS allowed; downgrades and cross-origin hops blocked
+- Sitemap fetching bounded (origin, visited set, depth and fetch limits)
+- Browser hardening when capture runs: blocked admin paths, no service workers / WebSockets / downloads, WebRTC disabled, forms neutralized; **GET/HEAD may still change server state**
+- Output path canonicalization; no writes into Git work trees; symlink hazards rejected
+
+Test-only behavior is injected in the test suite, not via environment variables in the published CLI.
 
 ## Known limitations
 
-- No Astro or static-site code generation.
-- No malware scanning or sanitization. Captured files stay untrusted.
-- Ports other than 80 and 443 are not captured through the egress proxy.
-- The capture container can still address its Docker bridge gateway. On OrbStack 29.8.2 that gateway did not forward to the host, and a host sink received no requests. That is a property of this internal network, not a general firewall.
-- On that same OrbStack version, Chromium's sandbox does not start: the default Docker seccomp profile blocks unprivileged user namespaces, and dropping all capabilities blocks the setuid sandbox. Playwright's published seccomp profile crashes this runc. The CLI keeps `chromiumSandbox: true` and the browser capture stops. It was not verified.
-- English-only CLI messages.
-- WordPress import reads published pages only. Password-protected pages are omitted. HTML and shortcodes from the export are stored as text and are not executed.
+- No static-site or Astro code generation
+- No virus scanning or content sanitization
+- Live egress proxy supports ports **80** and **443** only
+- WordPress import: published pages only; password-protected posts skipped; export HTML/shortcodes kept as inert text
+- English CLI messages
+- Browser capture inside hardened containers depends on the host kernel/runtime allowing Chromium’s user-namespace sandbox; when it cannot start, the tool stops rather than using `--no-sandbox`
 
 ## Development
 
@@ -122,8 +144,12 @@ npm test
 npm audit --audit-level=high
 ```
 
-Screenshot tests launch Chromium. Install it with `npx playwright install chromium` before `npm test`.
+CI runs typecheck, lint, build, tests, and audit. Screenshot tests require a local Chromium install (`npx playwright install chromium`).
 
-## Attribution
+## Contributing
 
-Copyright © 2026 Dealer Tech Pros. See [LICENSE](./LICENSE).
+Issues and pull requests are welcome on [GitHub](https://github.com/dealer-tech-pros/website-capture). For security issues, follow [SECURITY.md](./SECURITY.md) instead of filing a public issue with exploit details.
+
+## License
+
+Copyright © 2026 Dealer Tech Pros. Released under the [MIT License](./LICENSE).
